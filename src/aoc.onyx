@@ -1,0 +1,221 @@
+package aoc
+
+#package_parameters(
+    // Target Advent of Code day (1-25)
+    day: u32 = 1
+
+    // Which part to execute: 1, 2, or 0 to run both parts sequentially
+    part: u32 = 1
+
+    // Whether to use test input files instead of real input files
+    test: bool = false
+
+    // Directory containing input files
+    input_dir: str = "./inputs"
+
+    // Print execution timing to stderr when enabled
+    bench: bool = false
+)
+
+use core
+use core { printf, eprintf, tprintf }
+use core.os
+use core.string
+use core.time
+use runtime
+use runtime.info
+
+/// Tag marker for Part 1 solution procedure.
+/// Usage:
+///     @aoc.part1
+///     (input_file: str) -> i32 { ... }
+part1 :: struct {}
+
+/// Tag marker for Part 2 solution procedure.
+/// Usage:
+///     @aoc.part2
+///     (input_file: str) -> i32 { ... }
+part2 :: struct {}
+
+/// Runs the configured Advent of Code part(s) based on package parameters.
+run :: () {
+    switch part {
+        case 1 {
+            run_part(part1, 1);
+        }
+        case 2 {
+            run_part(part2, 2);
+        }
+        case 0 {
+            run_part(part1, 1);
+            run_part(part2, 2);
+        }
+        case _ {
+            eprintf("Error: Invalid aoc.part={} (expected 0, 1, or 2).\n", part);
+            os.exit(1);
+        }
+    }
+}
+
+#local
+Tagged_Proc :: struct {
+    func: () -> void;
+    type: type_expr;
+}
+
+#local
+find_tagged_procedure :: ($Tag: type_expr) -> ? Tagged_Proc {
+    // Support `@aoc.part1.{}` (struct instance tag)
+    instance_procs := info.get_procedures_with_tag(Tag);
+    defer delete(&instance_procs);
+    if instance_procs.count > 0 {
+        return Tagged_Proc.{
+            func = instance_procs[0].func,
+            type = instance_procs[0].type,
+        };
+    }
+
+    // Support `@aoc.part1` (bare type_expr tag)
+    type_procs := info.get_procedures_with_tag(type_expr);
+    defer delete(&type_procs);
+    for type_procs {
+        if *it.tag == Tag {
+            return Tagged_Proc.{
+                func = it.func,
+                type = it.type,
+            };
+        }
+    }
+
+    return .None;
+}
+
+#local
+resolve_input_path :: (day_num: u32, part_num: u32) -> str {
+    dir := input_dir;
+    while dir.count > 1 && dir[dir.count - 1] == '/' {
+        dir = dir[0 .. dir.count - 1];
+    }
+
+    prefix := "test_input" if test else "input";
+
+    // 1. Unpadded part-specific: <dir>/<prefix>_day<N>_part<P>.txt
+    cand_unpadded_part := tprintf("{}/{}_day{}_part{}.txt", dir, prefix, day_num, part_num);
+    if os.file_exists(cand_unpadded_part) do return cand_unpadded_part;
+
+    // 2. Zero-padded part-specific: <dir>/<prefix>_day0<N>_part<P>.txt (for single-digit days)
+    if day_num < 10 {
+        cand_padded_part := tprintf("{}/{}_day0{}_part{}.txt", dir, prefix, day_num, part_num);
+        if os.file_exists(cand_padded_part) do return cand_padded_part;
+    }
+
+    // 3. Unpadded shared day input: <dir>/<prefix>_day<N>.txt
+    cand_unpadded_day := tprintf("{}/{}_day{}.txt", dir, prefix, day_num);
+    if os.file_exists(cand_unpadded_day) do return cand_unpadded_day;
+
+    // 4. Zero-padded shared day input: <dir>/<prefix>_day0<N>.txt (for single-digit days)
+    if day_num < 10 {
+        cand_padded_day := tprintf("{}/{}_day0{}.txt", dir, prefix, day_num);
+        if os.file_exists(cand_padded_day) do return cand_padded_day;
+    }
+
+    eprintf(
+        "Error: Input file not found for day {} part {} (test={}). Expected '{}' (or zero-padded / shared day file '{}').\n",
+        day_num,
+        part_num,
+        test,
+        cand_unpadded_part,
+        cand_unpadded_day,
+    );
+    os.exit(1);
+    return "";
+}
+
+#local
+format_duration :: (d: time.Duration) -> str {
+    ns := d->as_ns();
+    if ns < 1000 {
+        return tprintf("{}ns", ns);
+    } elseif ns < 1_000_000 {
+        us := cast(f64) ns / 1000.0;
+        return tprintf("{.3}us", us);
+    } elseif ns < 1_000_000_000 {
+        ms := cast(f64) ns / 1_000_000.0;
+        return tprintf("{.3}ms", ms);
+    } else {
+        s := cast(f64) ns / 1_000_000_000.0;
+        return tprintf("{.3}s", s);
+    }
+}
+
+#local Void_Proc :: #type () -> void
+#local Proc_I32  :: #type (str) -> i32
+#local Proc_I64  :: #type (str) -> i64
+#local Proc_U32  :: #type (str) -> u32
+#local Proc_U64  :: #type (str) -> u64
+#local Proc_Str  :: #type (str) -> str
+
+#local
+invoke_and_print :: ($ProcType: type_expr, proc_ptr: &Void_Proc, part_num: u32, input_path: str) {
+    fn := *cast(&ProcType) proc_ptr;
+
+    start := time.Mono.now();
+    result := fn(input_path);
+    elapsed := time.Mono.since(start);
+
+    printf("Part {}: {}\n", part_num, result);
+    #if bench {
+        eprintf("Part {} elapsed: {}\n", part_num, format_duration(elapsed));
+    }
+}
+
+#local
+run_part :: ($Tag: type_expr, part_num: u32) {
+    found := find_tagged_procedure(Tag);
+    if !found {
+        eprintf("Error: No procedure tagged with @aoc.part{} found.\n", part_num);
+        os.exit(1);
+    }
+
+    proc := found!;
+    ti := info.get_type_info(proc.type);
+    if ti == null || ti.kind != .Function {
+        eprintf("Error: Tagged item for @aoc.part{} is not a procedure.\n", part_num);
+        os.exit(1);
+    }
+
+    fn_info := cast(&info.Type_Info_Function) ti;
+    if fn_info.parameter_types.count != 1 || fn_info.parameter_types[0] != str {
+        eprintf("Error: Procedure tagged with @aoc.part{} must have signature (input_file: str) -> <result>.\n", part_num);
+        os.exit(1);
+    }
+
+    input_path := resolve_input_path(day, part_num);
+    ret := fn_info.return_type;
+
+    if ret == i32 {
+        invoke_and_print(Proc_I32, &proc.func, part_num, input_path);
+    } elseif ret == i64 {
+        invoke_and_print(Proc_I64, &proc.func, part_num, input_path);
+    } elseif ret == u32 {
+        invoke_and_print(Proc_U32, &proc.func, part_num, input_path);
+    } elseif ret == u64 {
+        invoke_and_print(Proc_U64, &proc.func, part_num, input_path);
+    } elseif ret == str {
+        invoke_and_print(Proc_Str, &proc.func, part_num, input_path);
+    } else {
+        #if #defined(usize) {
+            if ret == usize {
+                Proc_Usize :: #type (str) -> usize;
+                invoke_and_print(Proc_Usize, &proc.func, part_num, input_path);
+                return;
+            }
+        }
+        eprintf(
+            "Error: Unsupported return type '{}' for @aoc.part{}. Supported types: i32, i64, u32, u64, str.\n",
+            ret,
+            part_num,
+        );
+        os.exit(1);
+    }
+}

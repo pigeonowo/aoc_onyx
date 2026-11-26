@@ -1,0 +1,3 @@
+package aoc
+
+#load "./src/aoc"

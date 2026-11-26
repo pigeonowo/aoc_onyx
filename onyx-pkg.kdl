@@ -1,0 +1,20 @@
+package {
+    name "aoc" 
+    author "Jonas Stiller <jonas.stiller@t-online.de>" 
+    url "https://github.com/pigeonowo/aoc_onyx" 
+    description "AOC runner for onyx" 
+    version "0.0.1" 
+}
+
+config {
+    dependency_source_path "./lib" 
+    dependency_binary_path "./bin" 
+}
+
+lsp {
+    mode "project" 
+    source_files "src/main.onyx" 
+    include_dirs "" 
+    working_dir "." 
+}
+
